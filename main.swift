@@ -58,17 +58,20 @@ private final class QuotaReader {
 }
 
 private final class QuotaCapsuleView: NSView {
-    private let appIcon = NSImageView()
-    private let planLabel = NSTextField(labelWithString: "PLUS")
+    static let size = NSSize(width: 112, height: 112)
+    private let sparkle = NSImageView()
+    private var hoverArea: NSTrackingArea?
+    private var isHovered = false
+    private let faceMask = CAShapeLayer()
     private let quotaLabel = NSTextField(labelWithString: "本周剩余")
     private let percentLabel = NSTextField(labelWithString: "--%")
-    private let sparkleIcon = NSImageView()
     private let backgroundLayer = CAGradientLayer()
     private let borderMaskLayer = CAShapeLayer()
     private let borderShimmerLayer = CAGradientLayer()
     private let progressTrackLayer = CAShapeLayer()
     private let progressGradientLayer = CAGradientLayer()
     private let progressMaskLayer = CAShapeLayer()
+    private var hasQuota = false
     private var remainingPercent = 0
     private var resetText: String?
     private var detailTimer: Timer?
@@ -77,13 +80,9 @@ private final class QuotaCapsuleView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.cornerRadius = 27
-        layer?.cornerCurve = .continuous
-        layer?.masksToBounds = false
-        backgroundLayer.cornerRadius = 27
-        backgroundLayer.cornerCurve = .continuous
-        backgroundLayer.startPoint = CGPoint(x: 0, y: 0.5)
-        backgroundLayer.endPoint = CGPoint(x: 1, y: 0.5)
+        backgroundLayer.mask = faceMask
+        backgroundLayer.startPoint = CGPoint(x: 0.15, y: 0.05)
+        backgroundLayer.endPoint = CGPoint(x: 0.85, y: 0.95)
         backgroundLayer.colors = activeColors
         layer?.insertSublayer(backgroundLayer, at: 0)
         layer?.shadowOpacity = 0
@@ -95,54 +94,69 @@ private final class QuotaCapsuleView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(rect: .zero,
+                                  options: [.inVisibleRect, .activeAlways, .mouseEnteredAndExited, .mouseMoved, .enabledDuringMouseDrag],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverArea = area
+        if let window { updateHover(at: convert(window.mouseLocationOutsideOfEventStream, from: nil)) }
+    }
+
+    override func mouseEntered(with event: NSEvent) { updateHover(at: convert(event.locationInWindow, from: nil)) }
+    override func mouseMoved(with event: NSEvent) { updateHover(at: convert(event.locationInWindow, from: nil)) }
+    override func mouseExited(with event: NSEvent) { setHovered(false) }
+
+    private func updateHover(at point: CGPoint) {
+        setHovered(NSBezierPath(ovalIn: bounds.insetBy(dx: 1, dy: 1)).contains(point))
+    }
+
+    private func setHovered(_ hovered: Bool) {
+        guard isHovered != hovered else { return }
+        isHovered = hovered
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.2)
+        backgroundLayer.colors = hovered ? hoverColors : activeColors
+        borderMaskLayer.lineWidth = hovered ? 2.5 : 1.5
+        sparkle.alphaValue = hovered ? 1 : 0.82
+        CATransaction.commit()
+    }
+
     override func layout() {
         super.layout()
         backgroundLayer.frame = bounds
         borderShimmerLayer.frame = bounds
         borderMaskLayer.frame = bounds
-        borderMaskLayer.path = CGPath(roundedRect: bounds.insetBy(dx: 1, dy: 1),
-                                      cornerWidth: 26, cornerHeight: 26, transform: nil)
+        let face = CGPath(ellipseIn: bounds.insetBy(dx: 1, dy: 1), transform: nil)
+        faceMask.frame = bounds
+        faceMask.path = face
+        borderMaskLayer.path = face
         progressGradientLayer.frame = bounds
         progressMaskLayer.frame = bounds
         updateProgressPath()
     }
 
     private func configureContent() {
-        let officialIconPath = "/Applications/ChatGPT.app/Contents/Resources/icon-codex-dark-color.png"
-        if let officialIcon = NSImage(contentsOfFile: officialIconPath) {
-            appIcon.image = officialIcon
-        } else {
-            let symbolConfig = NSImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
-            appIcon.image = NSImage(systemSymbolName: "terminal.fill", accessibilityDescription: "Codex")?.withSymbolConfiguration(symbolConfig)
-            appIcon.contentTintColor = .white
-        }
-        appIcon.imageScaling = .scaleProportionallyUpOrDown
-        appIcon.frame = NSRect(x: 14, y: 15, width: 24, height: 24)
+        quotaLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+        quotaLabel.textColor = NSColor.white.withAlphaComponent(0.88)
+        quotaLabel.alignment = .center
+        quotaLabel.frame = NSRect(x: 16, y: 30, width: 80, height: 16)
 
-        quotaLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        quotaLabel.textColor = NSColor.white.withAlphaComponent(0.94)
-        quotaLabel.frame = NSRect(x: 50, y: 18, width: 72, height: 18)
-
-        percentLabel.font = .monospacedDigitSystemFont(ofSize: 18, weight: .bold)
+        percentLabel.font = .monospacedDigitSystemFont(ofSize: 27, weight: .bold)
         percentLabel.textColor = .white
-        percentLabel.alignment = .right
-        percentLabel.frame = NSRect(x: 120, y: 15, width: 57, height: 23)
+        percentLabel.alignment = .center
+        percentLabel.frame = NSRect(x: 10, y: 46, width: 92, height: 36)
 
-        planLabel.font = .systemFont(ofSize: 8, weight: .heavy)
-        planLabel.textColor = NSColor.white.withAlphaComponent(0.78)
-        planLabel.alignment = .center
-        planLabel.frame = NSRect(x: 198, y: 21, width: 32, height: 12)
-
-        let sparkleConfig = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-        sparkleIcon.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: "发光状态")?.withSymbolConfiguration(sparkleConfig)
-        sparkleIcon.contentTintColor = NSColor.white.withAlphaComponent(0.9)
-        sparkleIcon.frame = NSRect(x: 229, y: 17, width: 18, height: 18)
-
-        addSubview(appIcon)
+        sparkle.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
+        sparkle.contentTintColor = .white
+        sparkle.imageScaling = .scaleProportionallyUpOrDown
+        sparkle.frame = NSRect(x: 47, y: 80, width: 18, height: 16)
+        sparkle.alphaValue = 0.82
+        addSubview(sparkle)
         addSubview(quotaLabel)
         addSubview(percentLabel)
-        addSubview(planLabel)
-        addSubview(sparkleIcon)
     }
 
     private func configureEffects() {
@@ -162,43 +176,41 @@ private final class QuotaCapsuleView: NSView {
 
         progressTrackLayer.fillColor = NSColor.clear.cgColor
         progressTrackLayer.strokeColor = NSColor.white.withAlphaComponent(0.16).cgColor
-        progressTrackLayer.lineWidth = 2
+        progressTrackLayer.lineWidth = 2.5
         progressTrackLayer.lineCap = .round
         layer?.addSublayer(progressTrackLayer)
 
         progressGradientLayer.startPoint = CGPoint(x: 0, y: 0.5)
         progressGradientLayer.endPoint = CGPoint(x: 1, y: 0.5)
         progressGradientLayer.colors = [
-            NSColor(calibratedRed: 0.48, green: 0.26, blue: 1.0, alpha: 1).cgColor,
+            NSColor(calibratedRed: 0.54, green: 0.69, blue: 1.0, alpha: 1).cgColor,
             NSColor(calibratedRed: 0.78, green: 0.48, blue: 1.0, alpha: 1).cgColor,
             NSColor.white.withAlphaComponent(0.95).cgColor
         ]
         progressMaskLayer.fillColor = NSColor.clear.cgColor
         progressMaskLayer.strokeColor = NSColor.black.cgColor
-        progressMaskLayer.lineWidth = 2
+        progressMaskLayer.lineWidth = 2.5
         progressMaskLayer.lineCap = .round
         progressGradientLayer.mask = progressMaskLayer
         layer?.addSublayer(progressGradientLayer)
     }
 
     func update(snapshot: QuotaSnapshot?) {
+        remainingPercent = snapshot?.remainingPercent ?? 0
+        hasQuota = snapshot != nil
+        if detailTimer == nil { showQuotaText() }
+        updateProgressPath()
         guard let snapshot else {
-            percentLabel.stringValue = "--%"
-            quotaLabel.stringValue = "等待同步"
-            remainingPercent = 0
-            updateProgressPath()
+            resetText = nil
+            toolTip = nil
             return
         }
-
-        remainingPercent = snapshot.remainingPercent
-        showQuotaText()
-        updateProgressPath()
 
         if let reset = snapshot.resetDate {
             let formatter = DateFormatter()
             formatter.locale = Locale(identifier: "zh_CN")
-            formatter.dateFormat = "M月d日 HH:mm"
-            resetText = formatter.string(from: reset) + " 重置"
+            formatter.dateFormat = "MM/dd HH:mm"
+            resetText = formatter.string(from: reset)
         } else {
             resetText = nil
         }
@@ -210,39 +222,31 @@ private final class QuotaCapsuleView: NSView {
 
     private func updateProgressPath() {
         guard bounds.width > 0 else { return }
-        let start = CGPoint(x: 50, y: 8)
-        let fullEnd = CGPoint(x: bounds.width - 20, y: 8)
         let track = CGMutablePath()
-        track.move(to: start)
-        track.addLine(to: fullEnd)
-        progressTrackLayer.path = track
+        track.addArc(center: CGPoint(x: bounds.midX, y: bounds.midY),
+                     radius: min(bounds.width, bounds.height) / 2 - 7,
+                     startAngle: .pi / 2, endAngle: -.pi * 1.5, clockwise: true)
         progressTrackLayer.frame = bounds
-
-        let ratio = CGFloat(max(0, min(100, remainingPercent))) / 100
-        let end = CGPoint(x: start.x + (fullEnd.x - start.x) * ratio, y: start.y)
-        let progress = CGMutablePath()
-        progress.move(to: start)
-        progress.addLine(to: end)
-        progressMaskLayer.path = progress
+        progressTrackLayer.path = track
+        progressMaskLayer.path = track
+        progressMaskLayer.strokeEnd = CGFloat(remainingPercent) / 100
     }
 
     private func showQuotaText() {
-        quotaLabel.stringValue = "本周剩余"
-        quotaLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        quotaLabel.frame = NSRect(x: 50, y: 18, width: 72, height: 18)
-        percentLabel.stringValue = "\(remainingPercent)%"
-        percentLabel.isHidden = false
-        planLabel.stringValue = "PLUS"
+        quotaLabel.stringValue = hasQuota ? "本周剩余" : "等待同步"
+        percentLabel.font = .monospacedDigitSystemFont(ofSize: 27, weight: .bold)
+        percentLabel.stringValue = hasQuota ? "\(remainingPercent)%" : "--%"
+        percentLabel.frame = NSRect(x: 10, y: 46, width: 92, height: 36)
     }
 
     private func showResetTemporarily() {
         detailTimer?.invalidate()
-        quotaLabel.stringValue = resetText ?? "重置时间未同步"
-        quotaLabel.font = .systemFont(ofSize: 12, weight: .semibold)
-        quotaLabel.frame = NSRect(x: 50, y: 18, width: 145, height: 18)
-        percentLabel.isHidden = true
-        planLabel.stringValue = "重置"
+        quotaLabel.stringValue = "额度重置"
+        percentLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+        percentLabel.stringValue = resetText ?? "重置时间未同步"
+        percentLabel.frame = NSRect(x: 9, y: 52, width: 94, height: 19)
         detailTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in
+            self?.detailTimer = nil
             self?.showQuotaText()
         }
     }
@@ -272,6 +276,14 @@ private final class QuotaCapsuleView: NSView {
         ]
     }
 
+    private var hoverColors: [CGColor] {
+        [
+            NSColor(calibratedRed: 0.42, green: 0.20, blue: 0.91, alpha: 1).cgColor,
+            NSColor(calibratedRed: 0.70, green: 0.37, blue: 1, alpha: 1).cgColor,
+            NSColor(calibratedRed: 0.57, green: 0.32, blue: 1, alpha: 1).cgColor
+        ]
+    }
+
     override func rightMouseDown(with event: NSEvent) {
         let menu = NSMenu()
         let quit = NSMenuItem(title: "退出额度胶囊", action: #selector(quitApp), keyEquivalent: "q")
@@ -297,7 +309,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func createPanel() {
-        let size = NSSize(width: 260, height: 54)
+        let size = QuotaCapsuleView.size
         let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let origin = NSPoint(x: visible.maxX - size.width - 24, y: visible.maxY - size.height - 24)
         panel = NSPanel(contentRect: NSRect(origin: origin, size: size),
